@@ -4,6 +4,19 @@
 
 Download media from a link, convert local files in batches, and keep track of both in one queue. Relay is a native Rust desktop app built with [egui](https://github.com/emilk/egui), eframe and Tokio. It runs [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [FFmpeg](https://ffmpeg.org/) as separate processes.
 
+## Windows setup
+
+**[Download Relay Media as a ZIP](https://github.com/helloimsean/relay-media/archive/refs/heads/main.zip)** for 64-bit Intel or AMD PCs running Windows 10 or 11. You don't need Git or a terminal.
+
+1. Right-click the ZIP and choose **Extract All**. Put the folder somewhere you want to keep it, such as Documents.
+2. Open the extracted folder and double-click **Setup.bat**. Windows may hide the extension and show **Setup** with the type **Windows Batch File**.
+3. If setup lists missing tools, review the list. Type **Y** and press **Enter** to install them and accept their package agreements. Windows may ask for administrator approval for Microsoft's build tools.
+4. Leave the window open while Relay builds. When it finishes, Relay opens and a **Relay Media** shortcut appears on your desktop.
+
+Use the shortcut next time. Keep the extracted folder in place because the shortcut points to `dist\relay-media.exe` inside it. If shortcut creation fails, open that file directly.
+
+The first build needs internet access and several GB of free space. Setup uses [WinGet](https://learn.microsoft.com/windows/package-manager/winget/) for missing prerequisites. If Microsoft Store opens, install or update **App Installer**, then run **Setup.bat** again. If a restart is requested, restart first. If setup stops, the window stays open so you can copy the error.
+
 ![Relay Media showing a sample download in the Ember theme](docs/download.png)
 
 *Windows desktop preview with sample transfer data.*
@@ -25,7 +38,7 @@ Download media from a link, convert local files in batches, and keep track of bo
 
 ## Build from source
 
-Windows is the supported platform and the target for CI. The repository contains source code. Install the tools separately.
+Setup compiles the app locally. For a manual build, follow these steps instead.
 
 1. Install [stable Rust and Cargo](https://rustup.rs/). On Windows, use the MSVC toolchain with Visual Studio C++ Build Tools and a Windows SDK.
 2. Install [yt-dlp](https://github.com/yt-dlp/yt-dlp#installation) and [FFmpeg with FFprobe](https://ffmpeg.org/download.html). Put the executables on PATH. Use a build with H.264, VP9, AAC, Opus, MP3 and WebP support for the full format list.
@@ -38,6 +51,8 @@ cargo run --release --locked
 ```
 
 The Windows executable is `target\release\relay-media.exe`. Relay checks its own directory for media tools before searching PATH. Use a trusted directory. Confirm the detected versions under **Settings → Media tools**.
+
+For diagnostics, run `.\Setup.bat --check` in PowerShell to check prerequisites without installing or building. Use `.\Setup.bat --build-only` to build into `dist` without installing tools, creating a shortcut or launching Relay.
 
 ## Formats
 
