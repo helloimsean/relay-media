@@ -4,12 +4,14 @@ use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, BufReader},
     process::Command,
 };
-pub fn command(name: &str) -> Command {
-    let executable = std::env::current_exe()
+pub fn adjacent_tool(name: &str) -> Option<PathBuf> {
+    std::env::current_exe()
         .ok()
         .map(|p| p.with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
         .filter(|p| p.is_file())
-        .unwrap_or_else(|| name.into());
+}
+pub fn command(name: &str) -> Command {
+    let executable = adjacent_tool(name).unwrap_or_else(|| name.into());
     let mut c = Command::new(executable);
     #[cfg(windows)]
     c.creation_flags(0x08000000);

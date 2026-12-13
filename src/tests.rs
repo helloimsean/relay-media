@@ -122,7 +122,7 @@ async fn media() {
     let meta = crate::preview::fetch(&url).await.unwrap();
     assert!(meta.title.contains("sample"));
     let seen = AtomicBool::new(false);
-    let saved = runner::run(s, url, false, |p, m| {
+    let saved = runner::run(s.clone(), url.clone(), false, |p, m| {
         println!("{p} {m}");
         if p > 0. {
             seen.store(true, Ordering::Relaxed)
@@ -133,6 +133,13 @@ async fn media() {
     assert!(seen.load(Ordering::Relaxed));
     assert_eq!(saved, dir.join("sample [sample].mp4"));
     assert!(saved.exists());
+
+    // Exercise yt-dlp's nested FFmpeg invocation without reusing the video output.
+    s.format = "mp3".into();
+    s.download = dir.join("audio").display().to_string();
+    let audio = runner::run(s, url, false, |_, _| {}).await.unwrap();
+    assert_eq!(audio.extension().unwrap(), "mp3");
+    assert!(audio.metadata().unwrap().len() > 0);
 }
 
 #[tokio::test]

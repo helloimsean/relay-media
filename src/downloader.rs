@@ -15,6 +15,10 @@ pub fn valid(s: &str) -> bool {
 }
 pub fn build(s: &Settings, url: &str, dir: &std::path::Path) -> Command {
     let mut c = command("yt-dlp");
+    // yt-dlp launches its own postprocessor, sometimes from a shortcut's working directory.
+    if let Some(ffmpeg) = crate::runner::adjacent_tool("ffmpeg") {
+        c.arg("--ffmpeg-location").arg(ffmpeg);
+    }
     c.args([
         "--ignore-config",
         "--no-playlist",

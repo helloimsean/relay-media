@@ -4,9 +4,18 @@
 
 Download media from a link, convert local files in batches, and keep track of both in one queue. Relay is a native Rust desktop app built with [egui](https://github.com/emilk/egui), eframe and Tokio. It runs [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [FFmpeg](https://ffmpeg.org/) as separate processes.
 
-## Windows setup
+## Windows portable download
 
-**[Download Relay Media as a ZIP](https://github.com/helloimsean/relay-media/archive/refs/heads/main.zip)** for 64-bit Intel or AMD PCs running Windows 10 or 11. You don't need Git or a terminal.
+**[Download Relay Media for Windows x64](https://github.com/helloimsean/relay-media/releases/latest/download/Relay-Media-Windows-x64.zip)** · [Release notes and checksums](https://github.com/helloimsean/relay-media/releases/latest)
+
+1. Right-click the ZIP and choose **Extract All**.
+2. Open the extracted folder and double-click **relay-media.exe**.
+
+Keep the files together. The ZIP includes yt-dlp, FFmpeg, FFprobe and their runtime libraries. You can create a desktop shortcut to the executable. No compiler or installer is needed. This build is unsigned. Settings and history still live in your Windows profile.
+
+## Optional Windows setup from source
+
+**[Download the source ZIP](https://github.com/helloimsean/relay-media/archive/refs/heads/main.zip)** if you want to compile Relay yourself on a 64-bit Intel or AMD PC running Windows 10 or 11.
 
 1. Right-click the ZIP and choose **Extract All**. Put the folder somewhere you want to keep it, such as Documents.
 2. Open the extracted folder and double-click **Setup.bat**. Windows may hide the extension and show **Setup** with the type **Windows Batch File**.
