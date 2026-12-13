@@ -1,0 +1,16 @@
+/target
+/dist
+/.test-tools
+/*.log
+.env
+.env.*
+*.pem
+*.key
+settings.json
+jobs.json
+cookies.txt
+*.part
+*.exe
+*.pdb
+.DS_Store
+Thumbs.db
