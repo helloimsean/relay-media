@@ -25,7 +25,7 @@ Download media from a link, convert local files in batches, and keep track of bo
 
 ## Build from source
 
-Windows is the primary development platform. The repository contains source code. Install the tools separately.
+Windows is the supported platform and the target for CI. The repository contains source code. Install the tools separately.
 
 1. Install [stable Rust and Cargo](https://rustup.rs/). On Windows, use the MSVC toolchain with Visual Studio C++ Build Tools and a Windows SDK.
 2. Install [yt-dlp](https://github.com/yt-dlp/yt-dlp#installation) and [FFmpeg with FFprobe](https://ffmpeg.org/download.html). Put the executables on PATH. Use a build with H.264, VP9, AAC, Opus, MP3 and WebP support for the full format list.
@@ -37,9 +37,7 @@ cd relay-media
 cargo run --release --locked
 ```
 
-The Windows executable is `target\release\relay-media.exe`. On macOS and Linux it is `target/release/relay-media`. Relay checks its own directory for media tools before searching PATH. Use a trusted directory. Confirm the detected versions under **Settings → Media tools**.
-
-On Linux, install your distribution's Wayland, X11, xkbcommon and OpenGL development packages and use a desktop with a working file picker portal. On macOS, install the Xcode Command Line Tools. The Windows integrations are excluded from both builds.
+The Windows executable is `target\release\relay-media.exe`. Relay checks its own directory for media tools before searching PATH. Use a trusted directory. Confirm the detected versions under **Settings → Media tools**.
 
 ## Formats
 
