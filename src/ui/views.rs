@@ -589,6 +589,22 @@ impl App {
         }
         toggle(ui, "Open output folder after saving", &mut self.s.reveal);
         toggle(ui, "Update yt-dlp on launch", &mut self.s.auto_update);
+        #[cfg(windows)]
+        {
+            toggle(
+                ui,
+                "Automatically update Relay on launch",
+                &mut self.s.update_relay,
+            );
+            ui.colored_label(
+                muted(ui),
+                format!(
+                    "Relay {}   ·   {}",
+                    env!("CARGO_PKG_VERSION"),
+                    self.updater.status
+                ),
+            );
+        }
         rule(ui);
         ui.add_space(6.);
         ui.horizontal(|ui| {

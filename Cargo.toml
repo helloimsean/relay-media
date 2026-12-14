@@ -1,6 +1,6 @@
 [package]
 name = "relay-media"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "Native desktop media downloader and batch converter for yt-dlp and FFmpeg"
 repository = "https://github.com/helloimsean/relay-media"
@@ -20,7 +20,10 @@ open = "5"
 arboard = { version = "3", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.58", features = ["Data_Xml_Dom", "UI_Notifications"] }
+windows = { version = "0.58", features = ["Data_Xml_Dom", "UI_Notifications","Win32_System_Com","Win32_UI_Shell","Win32_UI_Shell_Common","Win32_UI_WindowsAndMessaging"] }
+semver = "1"
+sha2 = "0.10"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 winreg = "0.55"
 windows-sys = { version = "0.59", features = ["Win32_System_JobObjects","Win32_Foundation","Win32_Security","Win32_System_Threading"] }
 tray-icon = { version = "0.28", default-features = false }

@@ -11,7 +11,15 @@ Download media from a link, convert local files in batches, and keep track of bo
 1. Right-click the ZIP and choose **Extract All**.
 2. Open the extracted folder and double-click **relay-media.exe**.
 
-Keep the files together. The ZIP includes yt-dlp, FFmpeg, FFprobe and their runtime libraries. You can create a desktop shortcut to the executable. No compiler or installer is needed. This build is unsigned. Settings and history still live in your Windows profile.
+Keep the files together in a writable folder. The ZIP includes yt-dlp, FFmpeg, FFprobe and their runtime libraries. No compiler or installer is needed. This build is unsigned. Settings and history still live in your Windows profile.
+
+Starting with v0.2.1, open Relay once to add **Relay Media** to Windows Search. After that, press the Windows key, type **Relay Media**, and press Enter. If you move the folder, open the executable there once to refresh the shortcut.
+
+### App updates
+
+On startup, Relay checks the latest stable GitHub release in the background. It downloads only the app executable and verifies its SHA-256 against the GitHub release metadata. It waits until there are no active or queued downloads or conversions, including paused queues. A 10-second countdown lets you choose **Later** to postpone until the next launch. Starting new work resets the countdown.
+
+After a successful update, Relay closes even if close-to-tray is enabled. Reopen it from Windows Search. The previous executable is kept as `relay-media.exe.relay-backup`. You can turn off **Automatically update Relay on launch** in Settings. The v0.2.0 build requires one manual upgrade.
 
 ## Optional Windows setup from source
 
@@ -81,7 +89,7 @@ A valid URL triggers a preview lookup after a short delay. The source can receiv
 
 Relay stores preferences in `settings.json` and pending jobs and up to 200 recent results in `jobs.json` under the platform's RelayMedia configuration directory. On Windows this is `%APPDATA%\RelayMedia`. Pending jobs contain plaintext URLs and file paths. Keep these files private and run one instance at a time.
 
-**Check for updates** runs `yt-dlp -U` and refreshes both tool versions. Automatic yt-dlp updates are opt-in. Package-managed installations may need their package manager. Update FFmpeg separately.
+The **Media tools** update button runs `yt-dlp -U` and refreshes both tool versions. Automatic yt-dlp updates are opt-in. Package-managed installations may need their package manager. Update FFmpeg separately.
 
 ## Development
 

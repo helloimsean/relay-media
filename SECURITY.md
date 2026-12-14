@@ -9,5 +9,6 @@ Please [report security issues privately](https://github.com/helloimsean/relay-m
 - Local conversions and thumbnail decoding restrict FFmpeg input protocols to files. Only open media from sources you trust.
 - Settings, queued work and recent results are local plaintext JSON. Pending work can include full URLs and query strings. Protect the configuration directory and never share jobs.json.
 - Keep yt-dlp and FFmpeg current. The RustSec workflow checks Cargo.lock. It does not cover external programs or every possible defect in application code.
+- By default Windows release builds contact GitHub on launch. Automatic updates trust the release publisher and GitHub's HTTPS API for the expected digest. This detects mismatched downloads but does not protect against compromise of the publishing account. Keep the app directory writable only by trusted users.
 
 Security fixes target the latest main branch.

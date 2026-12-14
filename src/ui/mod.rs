@@ -3,6 +3,8 @@ use crate::{converter, downloader, runner, settings::Settings};
 use eframe::egui::*;
 use std::sync::mpsc::{self, Receiver, Sender};
 mod jobs;
+#[cfg(windows)]
+mod updates;
 mod views;
 use crate::{
     library::{Job, Library},
@@ -25,6 +27,8 @@ enum Picker {
     Convert,
 }
 enum Event {
+    #[cfg(windows)]
+    Release(std::io::Result<Option<crate::update::Ready>>),
     Progress(f32, String),
     Finished(Result<Option<PathBuf>, String>),
     Files(Vec<String>),
@@ -65,6 +69,8 @@ pub struct App {
     dirty: Option<std::time::Instant>,
     previous: Settings,
     #[cfg(windows)]
+    updater: updates::Updater,
+    #[cfg(windows)]
     tray: Option<tray_icon::TrayIcon>,
     #[cfg(windows)]
     quit: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -89,6 +95,10 @@ impl App {
         app.apply_style(&app.bus.1);
         app.error = error;
         app.check(app.s.auto_update);
+        #[cfg(windows)]
+        if !cfg!(debug_assertions) {
+            app.setup_windows();
+        }
         app
     }
     fn from_state(
@@ -100,6 +110,8 @@ impl App {
     ) -> Self {
         Self {
             previous: s.clone(),
+            #[cfg(windows)]
+            updater: Default::default(),
             s,
             page: Page::Download,
             url: String::new(),
@@ -216,6 +228,8 @@ impl App {
     fn events(&mut self) {
         while let Ok(event) = self.rx.try_recv() {
             match event {
+                #[cfg(windows)]
+                Event::Release(result) => self.updater.receive(result, self.s.update_relay),
                 Event::Progress(p, msg) => {
                     self.progress = p.clamp(0., 0.999);
                     self.status = msg
@@ -323,6 +337,11 @@ impl Bus {
 }
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        #[cfg(windows)]
+        if self.updater.closing {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
         self.events();
         self.advance();
         let files = ctx.input(|i| {
@@ -359,6 +378,8 @@ impl eframe::App for App {
         }
         let small = ctx.screen_rect().width() < 830.;
         self.sidebar(ctx, small);
+        #[cfg(windows)]
+        self.update_banner(ctx);
         if !self.status.is_empty() {
             TopBottomPanel::bottom("transfer")
                 .resizable(false)
@@ -462,6 +483,8 @@ impl eframe::App for App {
                         );
                     });
             });
+        #[cfg(windows)]
+        self.install_if_idle(ctx);
         if self.s != self.previous {
             if self.s.theme != self.previous.theme
                 || self.s.compact != self.previous.compact

@@ -5,7 +5,11 @@ mod library;
 mod preview;
 mod runner;
 mod settings;
+#[cfg(windows)]
+mod shortcut;
 mod ui;
+#[cfg(windows)]
+mod update;
 #[cfg(windows)]
 mod windows;
 use eframe::egui;
