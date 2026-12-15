@@ -56,7 +56,10 @@ impl App {
         }
     }
     fn idle_for_update(&self) -> bool {
-        self.cancel.is_none() && self.lib.queue.is_empty() && !self.checking
+        self.cancel.is_none()
+            && !self.pending_download
+            && self.lib.queue.is_empty()
+            && !self.checking
     }
     pub(super) fn update_banner(&mut self, ctx: &Context) {
         let Some(update) = &self.updater.ready else {
@@ -155,6 +158,8 @@ mod tests {
             name: "test".into(),
             input: "demo.mp4".into(),
             convert: true,
+            clip: None,
+            crop: None,
             settings: app.s.clone(),
         });
         assert!(!app.idle_for_update());

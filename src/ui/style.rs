@@ -119,6 +119,7 @@ pub fn rule(ui: &mut Ui) {
 pub enum Icon {
     Download,
     Convert,
+    Crop,
     Queue,
     History,
     Gear,
@@ -148,6 +149,10 @@ pub fn icon(p: &Painter, center: Pos2, i: Icon, c: C, k: f32) {
             } else {
                 path(&[(6, 9), (12, 15), (18, 9)])
             }
+        }
+        Icon::Crop => {
+            path(&[(6, 2), (6, 18), (22, 18)]);
+            path(&[(2, 6), (18, 6), (18, 22)]);
         }
         Icon::Convert => {
             path(&[(3, 7), (20, 7), (16, 3)]);
@@ -288,6 +293,9 @@ pub fn choice(ui: &mut Ui, label: &str, current: &mut String, options: &[&str]) 
         });
 }
 pub fn toggle(ui: &mut Ui, text: &str, val: &mut bool) -> bool {
+    switch(ui, text, val, false)
+}
+pub fn switch(ui: &mut Ui, text: &str, val: &mut bool, traffic: bool) -> bool {
     let res = hit(
         ui,
         vec2(ui.available_width(), ui.spacing().interact_size.y - 8.),
@@ -312,7 +320,9 @@ pub fn toggle(ui: &mut Ui, text: &str, val: &mut bool) -> bool {
     } else {
         u8::from(*val) as f32
     };
-    let bg = if *val {
+    let bg = if traffic {
+        Color32::from_rgb(211, 56, 71).lerp_to_gamma(Color32::from_rgb(21, 166, 92), t)
+    } else if *val {
         accent(ui)
     } else if res.hovered() {
         muted(ui)

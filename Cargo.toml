@@ -1,6 +1,6 @@
 [package]
 name = "relay-media"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 description = "Native desktop media downloader and batch converter for yt-dlp and FFmpeg"
 repository = "https://github.com/helloimsean/relay-media"

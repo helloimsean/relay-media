@@ -1,3 +1,4 @@
+mod cropper;
 mod style;
 use crate::{converter, downloader, runner, settings::Settings};
 use eframe::egui::*;
@@ -16,6 +17,7 @@ use tokio::sync::watch;
 enum Page {
     Download,
     Convert,
+    Cropper,
     Queue,
     History,
     Settings,
@@ -23,6 +25,7 @@ enum Page {
 #[derive(Clone, Copy, PartialEq)]
 enum Picker {
     Source,
+    Crop,
     Download,
     Convert,
 }
@@ -32,7 +35,7 @@ enum Event {
     Progress(f32, String),
     Finished(Result<Option<PathBuf>, String>),
     Files(Vec<String>),
-    Preview(u64, Option<Preview>),
+    Preview(u64, Option<Preview>, bool),
     Error(String),
     Versions([String; 3]),
     Picked(Picker, String),
@@ -49,9 +52,17 @@ pub struct App {
     s: Settings,
     page: Page,
     url: String,
+    rejected: Option<f64>,
+    timestamp: bool,
+    start_at: String,
+    end_at: String,
+    cropper: cropper::Editor,
     files: Vec<String>,
     lib: Library,
     jobs_path: Option<PathBuf>,
+    pending_download: bool,
+    probe_done: bool,
+    validate_at: Option<f64>,
     probe_url: String,
     probe_id: u64,
     probe: Option<tokio::task::JoinHandle<()>>,
@@ -115,9 +126,17 @@ impl App {
             s,
             page: Page::Download,
             url: String::new(),
+            rejected: None,
+            timestamp: false,
+            start_at: String::new(),
+            end_at: String::new(),
+            cropper: Default::default(),
             files: vec![],
             lib,
             jobs_path,
+            pending_download: false,
+            probe_done: false,
+            validate_at: None,
             probe_url: String::new(),
             probe_id: 0,
             probe: None,
@@ -163,6 +182,11 @@ impl App {
     }
     fn start(&mut self) {
         let convert = self.page == Page::Convert;
+        if !convert && !self.probe_done {
+            self.validate_link();
+            self.pending_download = self.probe.is_some();
+            return;
+        }
         let inputs = if convert {
             std::mem::take(&mut self.files)
         } else {
@@ -188,6 +212,12 @@ impl App {
             };
             self.lib.queue.push_back(Job {
                 input,
+                clip: if !convert && self.timestamp {
+                    downloader::Clip::parse(&self.start_at, &self.end_at)
+                } else {
+                    None
+                },
+                crop: None,
                 name,
                 convert,
                 settings: self.s.clone(),
@@ -195,6 +225,10 @@ impl App {
         }
         if !convert {
             self.url.clear();
+            self.timestamp = false;
+            self.start_at.clear();
+            self.end_at.clear();
+            self.reset_probe();
         }
         self.save_jobs();
         self.bus.1.request_repaint();
@@ -208,7 +242,9 @@ impl App {
         };
         let (tx, mut rx) = watch::channel(());
         self.cancel = Some(tx);
-        self.job = if job.convert {
+        self.job = if job.crop.is_some() {
+            Page::Cropper
+        } else if job.convert {
             Page::Convert
         } else {
             Page::Download
@@ -220,7 +256,7 @@ impl App {
         tokio::spawn(async move {
             let result = tokio::select! {
             _=rx.changed()=>Ok(None),
-            result=runner::run(job.settings,job.input,job.convert,|p,msg|bus.send(Event::Progress(p,msg)))=>result.map(Some).map_err(|e|e.to_string())
+            result=runner::execute(job,|p,msg|bus.send(Event::Progress(p,msg)))=>result.map(Some).map_err(|e|e.to_string())
             };
             bus.send(Event::Finished(result));
         });
@@ -289,8 +325,12 @@ impl App {
                 }
                 Event::Files(files) => self.files = files,
                 Event::Error(e) => self.error = e,
-                Event::Preview(id, preview) => {
+                Event::Preview(id, preview, rejected) => {
                     if self.probe_id == id {
+                        self.probe_done = true;
+                        if rejected {
+                            self.rejected = Some(self.bus.1.input(|i| i.time));
+                        }
                         self.preview = preview.map(|mut p| {
                             let tex = p.rgba.take().map(|data| {
                                 self.bus.1.load_texture(
@@ -301,6 +341,12 @@ impl App {
                             });
                             (p, tex)
                         });
+                        if std::mem::take(&mut self.pending_download)
+                            && !rejected
+                            && self.page == Page::Download
+                        {
+                            self.start();
+                        }
                     }
                 }
                 Event::Versions(v) => {
@@ -309,6 +355,7 @@ impl App {
                 }
                 Event::Picked(Picker::Convert, p) => self.s.convert = p,
                 Event::Picked(Picker::Download, p) => self.s.download = p,
+                Event::Picked(Picker::Crop, p) => self.cropper.load(p, &self.bus.1),
                 Event::Picked(Picker::Source, _) => unreachable!(),
             }
         }
@@ -319,7 +366,9 @@ impl Bus {
         let bus = self.clone();
         tokio::task::spawn_blocking(move || {
             let dialog = rfd::FileDialog::new();
-            let path = if page == Picker::Source {
+            let path = if page == Picker::Crop {
+                dialog.pick_file()
+            } else if page == Picker::Source {
                 if let Some(paths) = dialog.pick_files() {
                     bus.send(Event::Files(
                         paths.into_iter().map(|p| p.display().to_string()).collect(),
@@ -351,7 +400,9 @@ impl eframe::App for App {
                 .filter_map(|f| f.path.as_ref().map(|p| p.display().to_string()))
                 .collect::<Vec<_>>()
         });
-        if !files.is_empty() {
+        if !files.is_empty() && self.page == Page::Cropper {
+            self.cropper.load(files[0].clone(), ctx);
+        } else if !files.is_empty() {
             self.files = files;
             self.page = Page::Convert;
         }
@@ -378,6 +429,9 @@ impl eframe::App for App {
         }
         let small = ctx.screen_rect().width() < 830.;
         self.sidebar(ctx, small);
+        if self.page != Page::Download {
+            self.pending_download = false;
+        }
         #[cfg(windows)]
         self.update_banner(ctx);
         if !self.status.is_empty() {
@@ -390,7 +444,9 @@ impl eframe::App for App {
                 )
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
-                        let task = if self.job == Page::Convert {
+                        let task = if self.job == Page::Cropper {
+                            "Crop"
+                        } else if self.job == Page::Convert {
                             "Conversion"
                         } else {
                             "Download"
@@ -476,6 +532,8 @@ impl eframe::App for App {
                                     self.jobs(ui)
                                 } else if self.page == Page::Settings {
                                     self.settings(ui)
+                                } else if self.page == Page::Cropper {
+                                    self.crop_page(ui)
                                 } else {
                                     self.media(ui)
                                 }
@@ -564,4 +622,65 @@ async fn batch_after_cancel() {
             .unwrap(),
         "sample-converted.mp3"
     );
+}
+
+#[test]
+fn url_feedback_timing() {
+    use eframe::egui::Event as Input;
+    let ctx = Context::default();
+    style::fonts(&ctx);
+    let (tx, rx) = mpsc::channel();
+    let mut app = App::from_state(
+        Settings::default(),
+        Library::default(),
+        None,
+        Bus(tx, ctx.clone()),
+        rx,
+    );
+    app.apply_style(&ctx);
+    let mut frame = |time: f64, events: Vec<Input>| {
+        let _ = ctx.run(
+            RawInput {
+                events,
+                time: Some(time),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(700., 700.))),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| app.media(ui));
+            },
+        );
+        (app.url.clone(), app.rejected.is_some())
+    };
+    let click = |p| {
+        vec![
+            Input::PointerMoved(p),
+            Input::PointerButton {
+                pos: p,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            },
+            Input::PointerButton {
+                pos: p,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            },
+        ]
+    };
+    frame(0., vec![]);
+    frame(0.1, click(pos2(100., 55.)));
+    assert_eq!(
+        frame(0.2, vec![Input::Text("bad".into())]),
+        ("bad".into(), false)
+    );
+    assert!(!frame(1.6, vec![Input::Text("x".into())]).1);
+    assert!(!frame(1.8, vec![]).1);
+    assert!(!frame(3.09, vec![]).1);
+    assert!(frame(3.1, vec![]).1);
+    assert!(!frame(3.2, vec![Input::Paste("anything".into())]).1);
+    assert!(!frame(3.3, click(pos2(25., 650.))).1);
+    assert!(!frame(4.69, vec![]).1);
+    assert!(frame(4.7, vec![]).1);
 }

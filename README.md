@@ -85,7 +85,11 @@ For diagnostics, run `.\Setup.bat --check` in PowerShell to check prerequisites 
 
 ## Privacy and updates
 
-A valid URL triggers a preview lookup after a short delay. The source can receive a request before you start downloading. Use media you have permission to download and process.
+Relay checks the URL 1.5 seconds after the last edit or paste. Clicking Start checks it immediately. A red outline marks invalid links and links yt-dlp explicitly reports as unsupported. Turn on **Timestamp** for a partial download. Enter seconds, MM:SS or HH:MM:SS. Leave Start blank to begin at zero or End blank to continue to the end.
+
+In **Cropper**, open or drop a file. Drag a corner or edge to resize the crop and drag inside it to reposition it. Click or drag across the video filmstrip to preview a second. The crop applies to the whole video. **Save crop** queues a PNG or MP4 beside the original.
+
+The preview lookup contacts the source before you start downloading. Use media you have permission to download and process.
 
 Relay stores preferences in `settings.json` and pending jobs and up to 200 recent results in `jobs.json` under the platform's RelayMedia configuration directory. On Windows this is `%APPDATA%\RelayMedia`. Pending jobs contain plaintext URLs and file paths. Keep these files private and run one instance at a time.
 

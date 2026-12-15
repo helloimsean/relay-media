@@ -1,4 +1,4 @@
-use crate::{converter, downloader, settings::Settings};
+use crate::{converter, downloader};
 use std::{io, path::PathBuf, process::Stdio};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, BufReader},
@@ -97,12 +97,38 @@ mod tree {
         }
     }
 }
+#[cfg(test)]
 pub async fn run(
-    s: Settings,
+    s: crate::settings::Settings,
     input: String,
     convert: bool,
     report: impl Fn(f32, String),
 ) -> io::Result<PathBuf> {
+    execute(
+        crate::library::Job {
+            settings: s,
+            input,
+            convert,
+            name: String::new(),
+            clip: None,
+            crop: None,
+        },
+        report,
+    )
+    .await
+}
+pub async fn execute(
+    job: crate::library::Job,
+    report: impl Fn(f32, String),
+) -> io::Result<PathBuf> {
+    let crate::library::Job {
+        settings: s,
+        input,
+        convert,
+        clip,
+        crop,
+        ..
+    } = job;
     let src = if convert {
         std::fs::canonicalize(&input)?
     } else {
@@ -128,9 +154,23 @@ pub async fn run(
         if !src.is_file() || !converter::TARGETS.contains(&s.target.as_str()) {
             return Err(io::Error::other("Invalid source or target"));
         }
-        let mut stem = src.file_stem().unwrap().to_owned();
-        stem.push(format!("-converted.{}", s.target));
-        let dst = dir.join(stem);
+        let stem = src.file_stem().unwrap();
+        let output = |suffix: &str| {
+            let mut file = stem.to_owned();
+            file.push(format!("-{suffix}.{}", s.target));
+            dir.join(file)
+        };
+        let dst = if crop.is_some() {
+            let mut dst = output("cropped");
+            let mut n = 2;
+            while dst.try_exists()? {
+                dst = output(&format!("cropped-{n}"));
+                n += 1;
+            }
+            dst
+        } else {
+            output("converted")
+        };
         if dst.exists() {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
@@ -142,7 +182,9 @@ pub async fn run(
             .tempfile_in(&dir)?
             .into_temp_path();
         let length = converter::duration(&src).await;
-        let cmd = if s.limit && converter::supports_size(&s.target) {
+        let cmd = if let Some(area) = crop {
+            crate::crop::encode(&src, &tmp, area, &s.target)?
+        } else if s.limit && converter::supports_size(&s.target) {
             report(0., "Analyzing video for size limit…".into());
             let logs = passes.insert(tempfile::tempdir()?);
             converter::compress(&s, &src, &tmp, length, logs.path()).await?
@@ -155,7 +197,7 @@ pub async fn run(
         if !downloader::valid(&input) || !downloader::FORMATS.contains(&s.format.as_str()) {
             return Err(io::Error::other("Invalid URL or format"));
         }
-        (downloader::build(&s, &input, &dir), None)
+        (downloader::build(&s, &input, &dir, clip), None)
     };
     let mut child = cmd
         .stdout(Stdio::piped())
@@ -217,7 +259,8 @@ pub async fn run(
         )));
     }
     let output = if let Some((tmp, dst)) = pending {
-        if s.limit
+        if crop.is_none()
+            && s.limit
             && converter::supports_size(&s.target)
             && tmp.metadata()?.len() > u64::from(s.mb) * 1_000_000
         {

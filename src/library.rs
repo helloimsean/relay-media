@@ -11,6 +11,10 @@ pub struct Job {
     pub name: String,
     pub convert: bool,
     pub settings: Settings,
+    #[serde(default)]
+    pub clip: Option<crate::downloader::Clip>,
+    #[serde(default)]
+    pub crop: Option<crate::crop::Area>,
 }
 impl Job {
     pub fn format(&self) -> &str {
@@ -23,6 +27,8 @@ impl Job {
 }
 #[derive(Serialize, Deserialize)]
 pub struct Record {
+    #[serde(default)]
+    pub cropped: bool,
     pub name: String,
     pub output: Option<PathBuf>,
     pub message: String,
@@ -60,6 +66,7 @@ impl Library {
                 message,
                 error: String::new(),
                 convert: j.convert,
+                cropped: j.crop.is_some(),
             });
             self.history.truncate(200);
         }
@@ -75,6 +82,8 @@ fn restore_batch() {
             input: name.into(),
             name: name.into(),
             convert: true,
+            clip: None,
+            crop: None,
             settings: Settings::default(),
         });
     }

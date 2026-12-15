@@ -1,9 +1,22 @@
 use super::{App, Page, Picker, converter, downloader, style::*};
 use eframe::egui::*;
 
-fn entry(ui: &mut Ui, value: &mut String, link: bool) -> bool {
+fn entry(ui: &mut Ui, value: &mut String, link: bool, rejected: Option<f64>) -> bool {
     let h = ui.spacing().interact_size.y + 4.;
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+    let mut r = r;
+    if let Some(start) = rejected
+        && ui.style().animation_time > 0.
+    {
+        let t = ((ui.input(|i| i.time) - start) / 0.36) as f32;
+        if t < 1. {
+            r = r.translate(vec2(
+                (t * std::f32::consts::TAU * 3.).sin() * 7. * (1. - t),
+                0.,
+            ));
+            ui.ctx().request_repaint();
+        }
+    }
     let bg = ui.painter().add(Shape::Noop);
     let field = ui.put(
         r.shrink2(vec2(44., 0.)).with_max_x(r.right() - 108.),
@@ -20,7 +33,9 @@ fn entry(ui: &mut Ui, value: &mut String, link: bool) -> bool {
                 .color(muted(ui)),
             ),
     );
-    let outline = if field.has_focus() {
+    let outline = if rejected.is_some() && !field.changed() {
+        Stroke::new(1.8_f32, ui.visuals().error_fg_color)
+    } else if field.has_focus() {
         Stroke::new(1_f32, accent(ui))
     } else {
         ui.visuals().window_stroke
@@ -182,6 +197,7 @@ impl App {
                 };
                 nav(ui, Page::Download, "Download", Icon::Download);
                 nav(ui, Page::Convert, "Convert", Icon::Convert);
+                nav(ui, Page::Cropper, "Cropper", Icon::Crop);
                 nav(
                     ui,
                     Page::Queue,
@@ -202,6 +218,7 @@ impl App {
     pub(super) fn header(&self, ui: &mut Ui) {
         let (name, hint) = match self.page {
             Page::Download => ("Download", "Save video or audio from a link."),
+            Page::Cropper => ("Cropper", "Drag the edges to crop an image or video."),
             Page::Convert => ("Convert", "Change the format of a local media file."),
             Page::Queue => ("Queue", "Jobs run one at a time in the order shown."),
             Page::History => ("History", "Open recent files or their output folders."),
@@ -331,6 +348,16 @@ impl App {
     }
     pub(super) fn media(&mut self, ui: &mut Ui) {
         let local = self.page == Page::Convert;
+        if !local && self.pending_download {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Checking link before download…");
+                if ui.button("Cancel").clicked() {
+                    self.pending_download = false;
+                }
+            });
+            ui.disable();
+        }
         let gap = if self.s.compact || ui.ctx().screen_rect().height() <= 560. {
             6.
         } else {
@@ -355,14 +382,52 @@ impl App {
             });
         } else {
             ui.label(title("Media URL", 15.));
-            if entry(ui, &mut self.url, true) {
+            if entry(ui, &mut self.url, true, self.rejected) {
                 match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
                     Ok(t) => self.url = t.trim().into(),
                     Err(e) => self.error = e.to_string(),
                 }
             }
-            ui.add_space(gap);
             self.metadata(ui);
+            ui.add_space(gap * 0.4);
+            switch(ui, "Timestamp", &mut self.timestamp, true);
+            let open = if self.s.motion {
+                ui.ctx()
+                    .animate_bool_with_time(ui.id().with("timestamp"), self.timestamp, 0.22)
+            } else {
+                u8::from(self.timestamp) as f32
+            };
+            if open > 0. {
+                let height = ui.spacing().interact_size.y + 12.;
+                let (rect, _) = ui
+                    .allocate_exact_size(vec2(ui.available_width(), height * open), Sense::hover());
+                ui.scope_builder(
+                    UiBuilder::new().max_rect(rect.with_min_y(rect.bottom() - height)),
+                    |ui| {
+                        ui.shrink_clip_rect(rect);
+                        if !self.timestamp {
+                            ui.disable();
+                        }
+                        ui.columns(2, |cols| {
+                            for (col, (label, value, hint)) in cols.iter_mut().zip([
+                                ("Start", &mut self.start_at, "0:00"),
+                                ("End", &mut self.end_at, "End of media"),
+                            ]) {
+                                col.horizontal(|ui| {
+                                    ui.label(label);
+                                    ui.add(
+                                        TextEdit::singleline(value)
+                                            .hint_text(hint)
+                                            .desired_width(ui.available_width()),
+                                    )
+                                    .on_hover_text("Seconds, MM:SS or HH:MM:SS");
+                                });
+                            }
+                        });
+                    },
+                );
+            }
+            ui.add_space(gap * 0.4);
             ui.columns(3, |cols| {
                 mode(&mut cols[0], &mut self.s.format);
                 let audio = downloader::audio(&self.s.format);
@@ -433,6 +498,7 @@ impl App {
                     &mut self.s.download
                 },
                 false,
+                None,
             ) {
                 self.bus.pick(if local {
                     Picker::Convert
@@ -446,12 +512,13 @@ impl App {
         ui.add_space(10.);
         let invalid = if local && self.files.is_empty() {
             Some("Choose a file first.")
-        } else if !local && !downloader::valid(&self.url) {
-            Some(if self.url.is_empty() {
-                "Enter a media URL."
-            } else {
-                "Use an HTTP or HTTPS link."
-            })
+        } else if !local && (self.rejected.is_some() || self.url.trim().is_empty()) {
+            Some("Enter a media URL.")
+        } else if !local
+            && self.timestamp
+            && downloader::Clip::parse(&self.start_at, &self.end_at).is_none()
+        {
+            Some("Enter a valid range (MM:SS).")
         } else if (local && !self.s.same && self.s.convert.trim().is_empty())
             || (!local && self.s.download.trim().is_empty())
         {
@@ -481,13 +548,7 @@ impl App {
                 } else {
                     invalid.unwrap()
                 };
-                let color = if ready {
-                    success(ui)
-                } else if !local && !self.url.is_empty() && !downloader::valid(&self.url) {
-                    ui.visuals().error_fg_color
-                } else {
-                    muted(ui)
-                };
+                let color = if ready { success(ui) } else { muted(ui) };
                 let (r, _) =
                     ui.allocate_exact_size(vec2(ui.available_width() - 194., 46.), Sense::hover());
                 ui.painter()

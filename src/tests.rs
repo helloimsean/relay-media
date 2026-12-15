@@ -35,7 +35,7 @@ async fn media() {
                 "-i",
                 "sine",
                 "-t",
-                "1",
+                "3",
                 "-c:v",
                 "libx264",
                 "-c:a",
@@ -46,6 +46,16 @@ async fn media() {
             .await
             .unwrap()
             .success()
+    );
+    use crate::{crop, downloader::Clip, library::Job};
+    let media = crop::inspect(&src).await.unwrap();
+    assert_eq!(media.size, [128, 96]);
+    let strip = crop::frames(&src, 0, crop::THUMB, 32).await.unwrap();
+    assert_eq!(strip.len(), 3 * 96 * 60 * 4);
+    let later = crop::frames(&src, 1, media.preview, 1).await.unwrap();
+    assert_ne!(
+        later,
+        crop::frames(&src, 0, media.preview, 1).await.unwrap()
     );
     let mut s = Settings {
         download: dir.display().to_string(),
@@ -97,6 +107,32 @@ async fn media() {
         r#"<html><head><title>Preview test</title></head><body><video controls poster="{}"><source src="{url}" type="video/mp4"></video></body></html>"#,
         url.replace("sample.mp4", "poster.jpg")
     );
+    for (source, target) in [(&src, "mp4"), (&dir.join("test clip-converted.jpg"), "png")] {
+        let original = crop::inspect(source).await.unwrap();
+        assert_eq!(original.seconds == 0, target == "png");
+        let mut settings = s.clone();
+        settings.same = true;
+        settings.target = target.into();
+        let cropped = runner::execute(
+            Job {
+                input: source.display().to_string(),
+                name: String::new(),
+                convert: true,
+                settings,
+                clip: None,
+                crop: Some(crop::Area {
+                    x: 12,
+                    y: 6,
+                    w: 64,
+                    h: 42,
+                }),
+            },
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(crop::inspect(&cropped).await.unwrap().size, [64, 42]);
+    }
     let poster = fs::read(dir.join("test clip-converted.jpg")).unwrap();
     std::thread::spawn(move || {
         for mut conn in server.incoming().flatten() {
@@ -104,6 +140,8 @@ async fn media() {
             let _ = conn.read(&mut buf);
             let (content, bytes) = if buf.starts_with(b"GET /page.html") {
                 ("text/html", html.as_bytes())
+            } else if buf.starts_with(b"GET /empty.html") {
+                ("text/html", b"<html>Nothing here</html>".as_slice())
             } else if buf.starts_with(b"GET /poster.jpg") {
                 ("image/jpeg", poster.as_slice())
             } else {
@@ -117,6 +155,9 @@ async fn media() {
             let _ = conn.write_all(bytes);
         }
     });
+    assert!(
+        matches!(crate::preview::fetch(&page.replace("page.html","empty.html")).await,Err(e) if e.kind()==std::io::ErrorKind::Unsupported)
+    );
     let preview = crate::preview::fetch(&page).await.unwrap();
     assert!(preview.rgba.is_some(), "thumbnail missing");
     let meta = crate::preview::fetch(&url).await.unwrap();
@@ -134,6 +175,20 @@ async fn media() {
     assert_eq!(saved, dir.join("sample [sample].mp4"));
     assert!(saved.exists());
 
+    let clipped = runner::execute(
+        Job {
+            input: url.clone(),
+            name: String::new(),
+            convert: false,
+            settings: s.clone(),
+            clip: Clip::parse("0:01", "0:02"),
+            crop: None,
+        },
+        |_, _| {},
+    )
+    .await
+    .unwrap();
+    assert!((crate::converter::duration(&clipped).await.unwrap() - 1.).abs() < 0.25);
     // Exercise yt-dlp's nested FFmpeg invocation without reusing the video output.
     s.format = "mp3".into();
     s.download = dir.join("audio").display().to_string();

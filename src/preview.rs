@@ -32,21 +32,47 @@ pub async fn fetch(url: &str) -> io::Result<Preview> {
         .arg(dir.path())
         .args(["-o", "preview.%(ext)s", "--", url])
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()?;
     // Keep only the display fields. Never retain the full extractor response or signed media URLs.
     const MAX_METADATA: u64 = 128 * 1024;
     let mut bytes = Vec::new();
-    child
-        .stdout
-        .take()
-        .unwrap()
-        .take(MAX_METADATA + 1)
-        .read_to_end(&mut bytes)
-        .await?;
-    if bytes.len() as u64 > MAX_METADATA {
-        return Err(io::Error::other("Preview metadata too large"));
+    let mut errors = child.stderr.take().unwrap();
+    let mut stdout = child.stdout.take().unwrap().take(MAX_METADATA + 1);
+    let diagnostics = async {
+        let mut buf = [0; 4096];
+        let mut log = Vec::new();
+        loop {
+            let n = errors.read(&mut buf).await?;
+            if n == 0 {
+                break;
+            }
+            log.extend_from_slice(&buf[..n]);
+            if log.len() > 16384 {
+                log.drain(..log.len() - 16384);
+            }
+        }
+        Ok::<_, io::Error>(log)
+    };
+    let read_metadata = async {
+        stdout.read_to_end(&mut bytes).await?;
+        if bytes.len() as u64 > MAX_METADATA {
+            return Err(io::Error::other("Preview metadata too large"));
+        }
+        Ok::<_, io::Error>(())
+    };
+    let (_, log) = tokio::try_join!(read_metadata, diagnostics)?;
+    if bytes.is_empty()
+        && String::from_utf8_lossy(&log)
+            .lines()
+            .any(|l| l.starts_with("ERROR:") && l.contains("Unsupported URL:"))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Unsupported URL",
+        ));
     }
+
     child.wait().await?;
     let v: Value =
         serde_json::from_slice(&bytes).map_err(|_| io::Error::other("Metadata unavailable"))?;
