@@ -1,4 +1,5 @@
 mod cropper;
+mod slides;
 mod style;
 use crate::{converter, downloader, runner, settings::Settings};
 use eframe::egui::*;
@@ -35,6 +36,10 @@ enum Event {
     Progress(f32, String),
     Finished(Result<Option<PathBuf>, String>),
     Files(Vec<String>),
+    Video(u64),
+    Gallery(u64, String, usize, bool),
+    Thumb(u64, usize, Vec<u8>),
+    GalleryError(u64),
     Preview(u64, Option<Preview>, bool),
     Error(String),
     Versions([String; 3]),
@@ -60,8 +65,12 @@ pub struct App {
     files: Vec<String>,
     lib: Library,
     jobs_path: Option<PathBuf>,
-    pending_download: bool,
-    probe_done: bool,
+    gallery: Option<slides::Picker>,
+    detecting: bool,
+    gallery_error: bool,
+    normalized: Option<String>,
+    unsupported: bool,
+    show_sites: bool,
     validate_at: Option<f64>,
     probe_url: String,
     probe_id: u64,
@@ -134,8 +143,12 @@ impl App {
             files: vec![],
             lib,
             jobs_path,
-            pending_download: false,
-            probe_done: false,
+            gallery: None,
+            detecting: false,
+            gallery_error: false,
+            normalized: None,
+            unsupported: false,
+            show_sites: false,
             validate_at: None,
             probe_url: String::new(),
             probe_id: 0,
@@ -182,15 +195,18 @@ impl App {
     }
     fn start(&mut self) {
         let convert = self.page == Page::Convert;
-        if !convert && !self.probe_done {
-            self.validate_link();
-            self.pending_download = self.probe.is_some();
+        if !convert
+            && (self.unsupported
+                || self.normalized.is_none()
+                || self.waiting_gallery()
+                || self.gallery.as_ref().is_some_and(|g| g.count() == 0))
+        {
             return;
         }
         let inputs = if convert {
             std::mem::take(&mut self.files)
         } else {
-            vec![self.url.trim().to_owned()]
+            vec![self.normalized.clone().unwrap()]
         };
         for input in inputs {
             let name = if convert {
@@ -200,9 +216,10 @@ impl App {
                     .to_string_lossy()
                     .into_owned()
             } else {
-                self.preview
+                self.gallery
                     .as_ref()
-                    .map(|x| x.0.title.clone())
+                    .map(|g| format!("TikTok {} · {} slides", g.id, g.count()))
+                    .or_else(|| self.preview.as_ref().map(|x| x.0.title.clone()))
                     .unwrap_or_else(|| {
                         url::Url::parse(&input)
                             .ok()
@@ -212,7 +229,12 @@ impl App {
             };
             self.lib.queue.push_back(Job {
                 input,
-                clip: if !convert && self.timestamp {
+                gallery: if convert {
+                    None
+                } else {
+                    self.gallery.as_ref().map(|g| g.selection())
+                },
+                clip: if !convert && self.gallery.is_none() && self.timestamp {
                     downloader::Clip::parse(&self.start_at, &self.end_at)
                 } else {
                     None
@@ -325,11 +347,35 @@ impl App {
                 }
                 Event::Files(files) => self.files = files,
                 Event::Error(e) => self.error = e,
+                Event::Video(id) => {
+                    if id == self.probe_id {
+                        self.detecting = false;
+                    }
+                }
+                Event::Gallery(id, post, count, audio) => {
+                    if id == self.probe_id {
+                        self.detecting = false;
+                        self.gallery = Some(slides::Picker::new(post, count, audio))
+                    }
+                }
+                Event::Thumb(id, n, data) => {
+                    if id == self.probe_id
+                        && let Some(g) = &mut self.gallery
+                    {
+                        g.thumbnail(&self.bus.1, n, &data);
+                    }
+                }
+                Event::GalleryError(id) => {
+                    if id == self.probe_id {
+                        self.detecting = false;
+                        self.gallery_error = true;
+                    }
+                }
                 Event::Preview(id, preview, rejected) => {
                     if self.probe_id == id {
-                        self.probe_done = true;
+                        self.unsupported = rejected;
                         if rejected {
-                            self.rejected = Some(self.bus.1.input(|i| i.time));
+                            self.validate_at.get_or_insert(0.);
                         }
                         self.preview = preview.map(|mut p| {
                             let tex = p.rgba.take().map(|data| {
@@ -341,12 +387,6 @@ impl App {
                             });
                             (p, tex)
                         });
-                        if std::mem::take(&mut self.pending_download)
-                            && !rejected
-                            && self.page == Page::Download
-                        {
-                            self.start();
-                        }
                     }
                 }
                 Event::Versions(v) => {
@@ -429,9 +469,7 @@ impl eframe::App for App {
         }
         let small = ctx.screen_rect().width() < 830.;
         self.sidebar(ctx, small);
-        if self.page != Page::Download {
-            self.pending_download = false;
-        }
+
         #[cfg(windows)]
         self.update_banner(ctx);
         if !self.status.is_empty() {
@@ -675,12 +713,12 @@ fn url_feedback_timing() {
         frame(0.2, vec![Input::Text("bad".into())]),
         ("bad".into(), false)
     );
-    assert!(!frame(1.6, vec![Input::Text("x".into())]).1);
-    assert!(!frame(1.8, vec![]).1);
-    assert!(!frame(3.09, vec![]).1);
-    assert!(frame(3.1, vec![]).1);
+    assert!(!frame(0.6, vec![Input::Text("x".into())]).1);
+    assert!(!frame(0.8, vec![]).1);
+    assert!(!frame(1.09, vec![]).1);
+    assert!(frame(1.1, vec![]).1);
     assert!(!frame(3.2, vec![Input::Paste("anything".into())]).1);
     assert!(!frame(3.3, click(pos2(25., 650.))).1);
-    assert!(!frame(4.69, vec![]).1);
-    assert!(frame(4.7, vec![]).1);
+    assert!(!frame(3.69, vec![]).1);
+    assert!(frame(3.7, vec![]).1);
 }

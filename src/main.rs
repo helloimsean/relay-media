@@ -8,6 +8,7 @@ mod runner;
 mod settings;
 #[cfg(windows)]
 mod shortcut;
+mod tiktok;
 mod ui;
 #[cfg(windows)]
 mod update;

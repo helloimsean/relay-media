@@ -2,59 +2,104 @@ use super::{App, Event, Page, style::*};
 use eframe::egui::*;
 use std::time::Duration;
 
+async fn probe(bus: super::Bus, id: u64, url: String, tiktok: bool) {
+    if tiktok {
+        match tokio::time::timeout(Duration::from_secs(18), crate::tiktok::inspect(url.clone()))
+            .await
+        {
+            Ok(Ok(Some(g))) => {
+                bus.send(Event::Gallery(id, g.id, g.images.len(), g.audio.is_some()));
+                let mut tasks = tokio::task::JoinSet::new();
+                for (n, urls) in g.images.into_iter().enumerate() {
+                    while tasks.len() >= 3 {
+                        tasks.join_next().await;
+                    }
+                    let bus = bus.clone();
+                    tasks.spawn(async move {
+                        if let Ok(data) = crate::tiktok::thumbnail(urls).await {
+                            bus.send(Event::Thumb(id, n, data))
+                        }
+                    });
+                }
+                while tasks.join_next().await.is_some() {}
+                return;
+            }
+            Ok(Ok(None)) => bus.send(Event::Video(id)),
+            _ if crate::tiktok::photo(&url) => {
+                bus.send(Event::GalleryError(id));
+                return;
+            }
+            _ => bus.send(Event::Video(id)),
+        }
+    }
+    let result = tokio::time::timeout(Duration::from_secs(16), crate::preview::fetch(&url)).await;
+    let rejected = matches!(&result,Ok(Err(e)) if e.kind()==std::io::ErrorKind::Unsupported);
+    bus.send(Event::Preview(
+        id,
+        result.ok().and_then(Result::ok),
+        rejected,
+    ));
+}
+
 impl App {
     pub(super) fn reset_probe(&mut self) {
         self.probe_url = self.url.clone();
         self.probe_id += 1;
         self.validate_at = None;
-        self.probe_done = false;
-        self.pending_download = false;
+        self.unsupported = false;
+        self.gallery = None;
+        self.detecting = false;
+        self.gallery_error = false;
+        self.normalized = None;
         self.preview = None;
         self.rejected = None;
         if let Some(task) = self.probe.take() {
             task.abort();
         }
     }
-    pub(super) fn validate_link(&mut self) {
-        self.validate_at = None;
-        if !self.url.trim().is_empty() && self.probe.is_none() {
-            if crate::downloader::valid(&self.url) {
-                let id = self.probe_id;
-                let bus = self.bus.clone();
-                let url = self.url.trim().to_owned();
-                self.probe = Some(tokio::spawn(async move {
-                    let result =
-                        tokio::time::timeout(Duration::from_secs(24), crate::preview::fetch(&url))
-                            .await;
-                    let rejected =
-                        matches!(&result,Ok(Err(e)) if e.kind()==std::io::ErrorKind::Unsupported);
-                    bus.send(Event::Preview(
-                        id,
-                        result.ok().and_then(Result::ok),
-                        rejected,
-                    ));
-                }));
-            } else if self.rejected.is_none() {
-                self.rejected = Some(self.bus.1.input(|i| i.time));
-                self.bus.1.request_repaint();
-            }
-        }
+    pub(super) fn waiting_gallery(&self) -> bool {
+        self.detecting || self.gallery_error
     }
     pub(super) fn metadata(&mut self, ui: &mut Ui) {
         let now = ui.input(|i| i.time);
         if self.probe_url != self.url {
             self.reset_probe();
             if !self.url.trim().is_empty() {
-                self.validate_at = Some(now + 1.5);
+                self.validate_at = Some(now + 0.5);
+                self.normalized = crate::downloader::normalize(&self.url);
+                if let Some(url) = self.normalized.clone() {
+                    let id = self.probe_id;
+                    let bus = self.bus.clone();
+                    self.detecting = crate::tiktok::candidate(&url);
+                    self.probe = Some(tokio::spawn(probe(bus, id, url, self.detecting)));
+                } else {
+                    self.unsupported = true;
+                }
             }
         }
         if let Some(deadline) = self.validate_at {
             if now >= deadline {
-                self.validate_link();
+                self.validate_at = None;
+                if self.unsupported {
+                    self.rejected = Some(now);
+                    ui.ctx().request_repaint();
+                }
             } else {
                 ui.ctx()
                     .request_repaint_after(Duration::from_secs_f64(deadline - now));
             }
+        }
+        if self.gallery_error && self.validate_at.is_none() {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(
+                    ui.visuals().error_fg_color,
+                    "Could not load TikTok slides. Try the full post link.",
+                );
+                if ui.button("Retry").clicked() {
+                    self.probe_url.clear();
+                    ui.ctx().request_repaint();
+                }
+            });
         }
         if self.rejected.is_some() {
             let red = ui.visuals().error_fg_color;
@@ -80,15 +125,6 @@ impl App {
                         .on_hover_text(&p.detail);
                 });
             });
-        } else if self.probe.is_some() {
-            ui.colored_label(
-                muted(ui),
-                if self.probe_done {
-                    "Preview unavailable. You can still try downloading."
-                } else {
-                    "Looking up media…"
-                },
-            );
         }
     }
     pub(super) fn activity(&self, ui: &mut Ui) {

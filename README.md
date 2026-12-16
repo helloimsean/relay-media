@@ -83,11 +83,15 @@ For diagnostics, run `.\Setup.bat --check` in PowerShell to check prerequisites 
 
 **Progress** can restart when yt-dlp switches from video to audio. Cancelling a download can leave a resumable partial file. Interrupted conversions restart from the beginning. One job runs at a time.
 
-## Privacy and updates
+## Downloads and cropping
 
-Relay checks the URL 1.5 seconds after the last edit or paste. Clicking Start checks it immediately. A red outline marks invalid links and links yt-dlp explicitly reports as unsupported. Turn on **Timestamp** for a partial download. Enter seconds, MM:SS or HH:MM:SS. Leave Start blank to begin at zero or End blank to continue to the end.
+For **TikTok slideshows**, select the photos you want and choose JPG, PNG or WebP. Relay saves them in a folder using their original slide numbers. Select **Include MP3** to save the soundtrack separately when available.
+
+Turn on **Timestamp** for a partial download. Enter seconds, MM:SS or HH:MM:SS. Leave Start blank to begin at zero or End blank to continue to the end.
 
 In **Cropper**, open or drop a file. Drag a corner or edge to resize the crop and drag inside it to reposition it. Click or drag across the video filmstrip to preview a second. The crop applies to the whole video. **Save crop** queues a PNG or MP4 beside the original.
+
+## Privacy and updates
 
 The preview lookup contacts the source before you start downloading. Use media you have permission to download and process.
 

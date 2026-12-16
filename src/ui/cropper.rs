@@ -408,6 +408,7 @@ impl App {
                         name: format!("{name}  ·  {} × {}", a.w, a.h),
                         settings,
                         convert: true,
+                        gallery: None,
                         crop: Some(a),
                         clip: None,
                     });

@@ -14,11 +14,15 @@ pub struct Job {
     #[serde(default)]
     pub clip: Option<crate::downloader::Clip>,
     #[serde(default)]
+    pub gallery: Option<crate::tiktok::Selection>,
+    #[serde(default)]
     pub crop: Option<crate::crop::Area>,
 }
 impl Job {
     pub fn format(&self) -> &str {
-        if self.convert {
+        if let Some(g) = &self.gallery {
+            &g.format
+        } else if self.convert {
             &self.settings.target
         } else {
             &self.settings.format
@@ -83,6 +87,7 @@ fn restore_batch() {
             name: name.into(),
             convert: true,
             clip: None,
+            gallery: None,
             crop: None,
             settings: Settings::default(),
         });

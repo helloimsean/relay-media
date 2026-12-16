@@ -348,16 +348,6 @@ impl App {
     }
     pub(super) fn media(&mut self, ui: &mut Ui) {
         let local = self.page == Page::Convert;
-        if !local && self.pending_download {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Checking link before download…");
-                if ui.button("Cancel").clicked() {
-                    self.pending_download = false;
-                }
-            });
-            ui.disable();
-        }
         let gap = if self.s.compact || ui.ctx().screen_rect().height() <= 560. {
             6.
         } else {
@@ -381,7 +371,30 @@ impl App {
                 );
             });
         } else {
-            ui.label(title("Media URL", 15.));
+            ui.horizontal(|ui| {
+                ui.label(title("Media URL", 15.));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.link("Supported sites").clicked() {
+                        self.show_sites = true;
+                    }
+                });
+            });
+            Window::new("Supported sites")
+                .open(&mut self.show_sites)
+                .resizable(false)
+                .collapsible(false)
+                .show(ui.ctx(), |ui| {
+                    ui.label("Direct audio and video files, plus media posts from these sites");
+                    ScrollArea::vertical().max_height(330.).show(ui, |ui| {
+                        Grid::new("sites").striped(true).show(ui, |ui| {
+                            for (name, domains) in downloader::SITES {
+                                ui.strong(*name);
+                                ui.label(domains.join(", "));
+                                ui.end_row();
+                            }
+                        });
+                    });
+                });
             if entry(ui, &mut self.url, true, self.rejected) {
                 match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
                     Ok(t) => self.url = t.trim().into(),
@@ -390,82 +403,88 @@ impl App {
             }
             self.metadata(ui);
             ui.add_space(gap * 0.4);
-            switch(ui, "Timestamp", &mut self.timestamp, true);
-            let open = if self.s.motion {
-                ui.ctx()
-                    .animate_bool_with_time(ui.id().with("timestamp"), self.timestamp, 0.22)
-            } else {
-                u8::from(self.timestamp) as f32
-            };
-            if open > 0. {
-                let height = ui.spacing().interact_size.y + 12.;
-                let (rect, _) = ui
-                    .allocate_exact_size(vec2(ui.available_width(), height * open), Sense::hover());
-                ui.scope_builder(
-                    UiBuilder::new().max_rect(rect.with_min_y(rect.bottom() - height)),
-                    |ui| {
-                        ui.shrink_clip_rect(rect);
-                        if !self.timestamp {
-                            ui.disable();
-                        }
-                        ui.columns(2, |cols| {
-                            for (col, (label, value, hint)) in cols.iter_mut().zip([
-                                ("Start", &mut self.start_at, "0:00"),
-                                ("End", &mut self.end_at, "End of media"),
-                            ]) {
-                                col.horizontal(|ui| {
-                                    ui.label(label);
-                                    ui.add(
-                                        TextEdit::singleline(value)
-                                            .hint_text(hint)
-                                            .desired_width(ui.available_width()),
-                                    )
-                                    .on_hover_text("Seconds, MM:SS or HH:MM:SS");
-                                });
-                            }
-                        });
-                    },
-                );
-            }
-            ui.add_space(gap * 0.4);
-            ui.columns(3, |cols| {
-                mode(&mut cols[0], &mut self.s.format);
-                let audio = downloader::audio(&self.s.format);
-                choice(
-                    &mut cols[1],
-                    "Format",
-                    &mut self.s.format,
-                    if audio {
-                        &downloader::FORMATS[4..]
-                    } else {
-                        &downloader::FORMATS[..4]
-                    },
-                );
-                if !audio {
-                    choice(
-                        &mut cols[2],
-                        "Resolution limit",
-                        &mut self.s.quality,
-                        &["Best", "4K", "1440p", "1080p", "720p", "480p"],
-                    )
-                } else if matches!(self.s.format.as_str(), "wav" | "flac") {
-                    cols[2].label(title("Audio quality", 15.));
-                    cols[2].add_enabled(
-                        false,
-                        Button::new("Lossless").min_size(vec2(
-                            cols[2].available_width(),
-                            cols[2].spacing().interact_size.y,
-                        )),
-                    );
+            if let Some(g) = &mut self.gallery {
+                g.draw(ui);
+            } else if !self.gallery_error || self.validate_at.is_some() {
+                switch(ui, "Timestamp", &mut self.timestamp, true);
+                let open = if self.s.motion {
+                    ui.ctx()
+                        .animate_bool_with_time(ui.id().with("timestamp"), self.timestamp, 0.22)
                 } else {
-                    choice(
-                        &mut cols[2],
-                        "Audio bitrate",
-                        &mut self.s.rate,
-                        &["320", "256", "192", "128"],
-                    )
+                    u8::from(self.timestamp) as f32
+                };
+                if open > 0. {
+                    let height = ui.spacing().interact_size.y + 12.;
+                    let (rect, _) = ui.allocate_exact_size(
+                        vec2(ui.available_width(), height * open),
+                        Sense::hover(),
+                    );
+                    ui.scope_builder(
+                        UiBuilder::new().max_rect(rect.with_min_y(rect.bottom() - height)),
+                        |ui| {
+                            ui.shrink_clip_rect(rect);
+                            if !self.timestamp {
+                                ui.disable();
+                            }
+                            ui.columns(2, |cols| {
+                                for (col, (label, value, hint)) in cols.iter_mut().zip([
+                                    ("Start", &mut self.start_at, "0:00"),
+                                    ("End", &mut self.end_at, "End of media"),
+                                ]) {
+                                    col.horizontal(|ui| {
+                                        ui.label(label);
+                                        ui.add(
+                                            TextEdit::singleline(value)
+                                                .hint_text(hint)
+                                                .desired_width(ui.available_width()),
+                                        )
+                                        .on_hover_text("Seconds, MM:SS or HH:MM:SS");
+                                    });
+                                }
+                            });
+                        },
+                    );
                 }
-            });
+                ui.add_space(gap * 0.4);
+                ui.columns(3, |cols| {
+                    mode(&mut cols[0], &mut self.s.format);
+                    let audio = downloader::audio(&self.s.format);
+                    choice(
+                        &mut cols[1],
+                        "Format",
+                        &mut self.s.format,
+                        if audio {
+                            &downloader::FORMATS[4..]
+                        } else {
+                            &downloader::FORMATS[..4]
+                        },
+                    );
+                    if !audio {
+                        choice(
+                            &mut cols[2],
+                            "Resolution limit",
+                            &mut self.s.quality,
+                            &["Best", "4K", "1440p", "1080p", "720p", "480p"],
+                        )
+                    } else if matches!(self.s.format.as_str(), "wav" | "flac") {
+                        cols[2].label(title("Audio quality", 15.));
+                        cols[2].add_enabled(
+                            false,
+                            Button::new("Lossless").min_size(vec2(
+                                cols[2].available_width(),
+                                cols[2].spacing().interact_size.y,
+                            )),
+                        );
+                    } else {
+                        choice(
+                            &mut cols[2],
+                            "Audio bitrate",
+                            &mut self.s.rate,
+                            &["320", "256", "192", "128"],
+                        )
+                    }
+                });
+            }
         }
         ui.add_space(gap);
         if local {
@@ -512,9 +531,14 @@ impl App {
         ui.add_space(10.);
         let invalid = if local && self.files.is_empty() {
             Some("Choose a file first.")
-        } else if !local && (self.rejected.is_some() || self.url.trim().is_empty()) {
+        } else if !local && self.url.trim().is_empty() {
             Some("Enter a media URL.")
+        } else if !local && (self.unsupported || self.waiting_gallery()) {
+            Some("")
+        } else if !local && self.gallery.as_ref().is_some_and(|g| g.count() == 0) {
+            Some("Choose at least one slide.")
         } else if !local
+            && self.gallery.is_none()
             && self.timestamp
             && downloader::Clip::parse(&self.start_at, &self.end_at).is_none()
         {
@@ -551,15 +575,17 @@ impl App {
                 let color = if ready { success(ui) } else { muted(ui) };
                 let (r, _) =
                     ui.allocate_exact_size(vec2(ui.available_width() - 194., 46.), Sense::hover());
-                ui.painter()
-                    .circle_filled(r.left_center() + vec2(5., 0.), 3.5, color);
-                ui.painter().text(
-                    r.left_center() + vec2(18., 0.),
-                    Align2::LEFT_CENTER,
-                    status,
-                    FontId::proportional(14.),
-                    color,
-                );
+                if !status.is_empty() {
+                    ui.painter()
+                        .circle_filled(r.left_center() + vec2(5., 0.), 3.5, color);
+                    ui.painter().text(
+                        r.left_center() + vec2(18., 0.),
+                        Align2::LEFT_CENTER,
+                        status,
+                        FontId::proportional(14.),
+                        color,
+                    );
+                }
                 if ui
                     .add_enabled_ui(ready, |ui| action(ui, vec2(180., 46.), text, i, true))
                     .inner

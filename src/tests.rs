@@ -120,6 +120,7 @@ async fn media() {
                 convert: true,
                 settings,
                 clip: None,
+                gallery: None,
                 crop: Some(crop::Area {
                     x: 12,
                     y: 6,
@@ -182,6 +183,7 @@ async fn media() {
             convert: false,
             settings: s.clone(),
             clip: Clip::parse("0:01", "0:02"),
+            gallery: None,
             crop: None,
         },
         |_, _| {},

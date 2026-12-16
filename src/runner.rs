@@ -111,6 +111,7 @@ pub async fn run(
             convert,
             name: String::new(),
             clip: None,
+            gallery: None,
             crop: None,
         },
         report,
@@ -127,6 +128,7 @@ pub async fn execute(
         convert,
         clip,
         crop,
+        gallery,
         ..
     } = job;
     let src = if convert {
@@ -194,7 +196,18 @@ pub async fn execute(
         pending = Some((tmp, dst));
         (cmd, length)
     } else {
-        if !downloader::valid(&input) || !downloader::FORMATS.contains(&s.format.as_str()) {
+        let input =
+            downloader::normalize(&input).ok_or_else(|| io::Error::other("Unsupported link"))?;
+        if let Some(sel) = gallery {
+            let file = crate::tiktok::download(input, sel, &dir, report).await?;
+            if s.reveal
+                && let Some(folder) = file.parent()
+            {
+                let _ = open::that_detached(folder);
+            }
+            return Ok(file);
+        }
+        if !downloader::FORMATS.contains(&s.format.as_str()) {
             return Err(io::Error::other("Invalid URL or format"));
         }
         (downloader::build(&s, &input, &dir, clip), None)
