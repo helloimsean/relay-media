@@ -3,6 +3,7 @@ mod converter;
 mod crop;
 mod downloader;
 mod library;
+mod playback;
 mod preview;
 mod runner;
 mod settings;

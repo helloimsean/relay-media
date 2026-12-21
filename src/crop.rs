@@ -11,12 +11,26 @@ pub struct Area {
 pub struct Media {
     pub size: [u32; 2],
     pub seconds: u32,
+    pub duration: f64,
+    pub audio: bool,
     pub preview: [usize; 2],
 }
 pub async fn inspect(path: &Path) -> io::Result<Media> {
-    let out=command("ffprobe").args(["-v","error","-protocol_whitelist","file","-select_streams","V:0","-show_entries","stream=width,height,nb_frames,duration:stream_side_data=rotation:format=format_name,duration","-of","json","-i"]).arg(path).output().await?;
+    let out=command("ffprobe").args(["-v","error","-protocol_whitelist","file","-show_entries","stream=codec_type,width,height,nb_frames,duration:stream_disposition=attached_pic,still_image,timed_thumbnails:stream_side_data=rotation:format=format_name,duration","-of","json","-i"]).arg(path).output().await?;
     let v: serde_json::Value = serde_json::from_slice(&out.stdout)?;
-    let stream = &v["streams"][0];
+    let streams = v["streams"]
+        .as_array()
+        .ok_or_else(|| io::Error::other("Cannot read media streams."))?;
+    let audio = streams.iter().any(|s| s["codec_type"] == "audio");
+    let stream = streams
+        .iter()
+        .find(|s| {
+            s["codec_type"] == "video"
+                && ["attached_pic", "still_image", "timed_thumbnails"]
+                    .iter()
+                    .all(|k| s["disposition"][*k] != 1)
+        })
+        .ok_or_else(|| io::Error::other("Choose a readable image or video."))?;
     let dim = |key: &str| {
         stream[key]
             .as_u64()
@@ -53,19 +67,22 @@ pub async fn inspect(path: &Path) -> io::Result<Media> {
     Ok(Media {
         size,
         seconds,
+        duration,
+        audio,
         preview: size.map(|n| (n as f32 * scale).round().max(1.) as usize),
     })
 }
 pub const THUMB: [usize; 2] = [96, 60];
 pub async fn frames(
     path: &Path,
-    start: u32,
+    start: impl Into<f64>,
     size: [usize; 2],
     count: usize,
 ) -> io::Result<Vec<u8>> {
     let mut c = command("ffmpeg");
     c.args(["-v", "error", "-protocol_whitelist", "file"]);
-    if start > 0 {
+    let start = start.into();
+    if start > 0. {
         c.args(["-ss", &start.to_string()]);
     }
     let [w, h] = size;

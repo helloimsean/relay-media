@@ -464,11 +464,15 @@ impl eframe::App for App {
                 && !self.quit.load(std::sync::atomic::Ordering::Acquire)
             {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                self.cropper.pause();
                 ctx.send_viewport_cmd(ViewportCommand::Visible(false));
             }
         }
         let small = ctx.screen_rect().width() < 830.;
         self.sidebar(ctx, small);
+        if self.page != Page::Cropper {
+            self.cropper.pause();
+        }
 
         #[cfg(windows)]
         self.update_banner(ctx);
@@ -559,7 +563,9 @@ impl eframe::App for App {
                             ),
                             |ui| {
                                 ui.set_width(ui.available_width());
-                                self.header(ui);
+                                if self.page != Page::Cropper || !self.cropper.has_media() {
+                                    self.header(ui);
+                                }
                                 if !self.error.is_empty() {
                                     ui.colored_label(ui.visuals().error_fg_color, &self.error);
                                     if ui.small_button("Dismiss").clicked() {
