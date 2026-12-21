@@ -89,7 +89,7 @@ For **TikTok slideshows**, select the photos you want and choose JPG, PNG or Web
 
 Turn on **Timestamp** for a partial download. Enter seconds, MM:SS or HH:MM:SS. Leave Start blank to begin at zero or End blank to continue to the end.
 
-In **Cropper**, open or drop a file. Drag a corner or edge to resize the crop and drag inside it to reposition it. Click or drag across the video filmstrip to preview a second. The crop applies to the whole video. **Save crop** queues a PNG or MP4 beside the original.
+In **Cropper**, open or drop a file. Drag a corner or edge to resize the crop and drag inside it to reposition it. Press **Space** or click **Play** to watch with sound while you adjust the crop. Drag the seek bar or filmstrip to jump through the video. Mute and volume only affect the preview. The crop applies to the whole video. **Save crop** queues a PNG or MP4 beside the original.
 
 ## Privacy and updates
 

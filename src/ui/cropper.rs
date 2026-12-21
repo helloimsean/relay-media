@@ -48,7 +48,11 @@ struct Canvas {
     texture: TextureHandle,
     selection: Rect,
     drag: Option<(Pos2, Rect, [i8; 2])>,
-    second: u32,
+    position: f64,
+    player: Option<crate::playback::Player>,
+    volume: u8,
+    muted: bool,
+    resume: bool,
     seek: Option<Task<Vec<u8>>>,
     strip: Option<Task<Vec<u8>>>,
     first: u32,
@@ -62,6 +66,15 @@ fn texture(ctx: &Context, size: [usize; 2], data: &[u8]) -> TextureHandle {
     )
 }
 impl Editor {
+    pub(super) fn has_media(&self) -> bool {
+        self.loaded.is_some()
+    }
+    pub(super) fn pause(&mut self) {
+        if let Some(view) = &mut self.loaded {
+            view.player = None;
+            view.resume = false;
+        }
+    }
     pub(super) fn load(&mut self, file: String, ctx: &Context) {
         let path = PathBuf::from(file);
         *self = Self {
@@ -84,7 +97,11 @@ impl Editor {
                         media,
                         selection: UNIT,
                         drag: None,
-                        second: 0,
+                        position: 0.,
+                        player: None,
+                        volume: 100,
+                        muted: false,
+                        resume: false,
                         seek: None,
                         strip: None,
                         first: u32::MAX,
@@ -95,6 +112,24 @@ impl Editor {
             }
         }
         let Some(view) = &mut self.loaded else { return };
+        let gain = view.gain();
+        if let Some(player) = &mut view.player {
+            match player.tick(&mut view.position, gain) {
+                Ok(Some(bytes)) => view.texture.set(
+                    ColorImage::from_rgba_unmultiplied(view.media.preview, &bytes),
+                    TextureOptions::LINEAR,
+                ),
+                Ok(None) => {}
+                Err(e) => {
+                    self.error = e.to_string();
+                    view.player = None;
+                }
+            }
+            if view.position >= view.media.duration {
+                view.position = view.media.duration;
+                view.player = None;
+            }
+        }
         if let Some(result) = poll(&mut view.seek) {
             match result {
                 Ok(bytes) => {
@@ -146,8 +181,8 @@ impl Canvas {
     }
     fn draw(&mut self, ui: &mut Ui) {
         let height = (ui.ctx().screen_rect().height()
-            - if self.media.seconds > 0 { 365. } else { 288. })
-        .clamp(190., 550.);
+            - if self.media.seconds > 0 { 297. } else { 184. })
+        .clamp(190., 800.);
         let (outer, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::drag());
         let size = vec2(self.media.size[0] as f32, self.media.size[1] as f32);
@@ -224,6 +259,9 @@ impl Canvas {
         ] {
             p.rect_filled(shade, 0, Color32::from_black_alpha(166));
         }
+        if self.player.is_some() && !response.hovered() && !response.dragged() {
+            return;
+        }
         for t in [1. / 3., 2. / 3.] {
             let mid = r.min + r.size() * t;
             let line = Stroke::new(1_f32, Color32::from_white_alpha(125));
@@ -251,7 +289,184 @@ impl Canvas {
             }
         }
     }
-    fn timeline(&mut self, ui: &mut Ui, path: &std::path::Path) {
+    fn gain(&self) -> u8 {
+        if self.muted { 0 } else { self.volume }
+    }
+    fn play(&mut self, path: &std::path::Path, error: &mut String) {
+        self.seek = None;
+        if self.position >= self.media.duration {
+            self.position = 0.;
+        }
+        self.player = Some(crate::playback::Player::new(
+            path,
+            &self.media,
+            self.position,
+            self.gain(),
+            error,
+        ));
+    }
+    fn scrub(
+        &mut self,
+        ui: &Ui,
+        response: &Response,
+        time: f64,
+        path: &std::path::Path,
+        error: &mut String,
+    ) {
+        self.resume |= self.player.take().is_some();
+        self.position = time.clamp(0., (self.media.duration - 0.04).max(0.));
+        if !response.dragged() && self.resume {
+            self.resume = false;
+            self.play(path, error);
+        } else if self.seek.is_none() || !response.dragged() {
+            let size = self.media.preview;
+            let path = path.to_owned();
+            let time = self.position;
+            self.seek = Some(spawn(ui.ctx(), async move {
+                crop::frames(&path, time, size, 1).await
+            }));
+        }
+    }
+    fn timeline(&mut self, ui: &mut Ui, path: &std::path::Path, error: &mut String) {
+        let length = self.media.duration;
+        ui.horizontal(|ui| {
+            let playing = self.player.is_some();
+            ui.spacing_mut().item_spacing.x = 9.;
+            ui.spacing_mut().interact_size.y = 18.;
+            let play = hit(
+                ui,
+                vec2(36., 34.),
+                if playing { "Pause" } else { "Play" },
+                playing,
+            );
+            let p = ui.painter();
+            let center = play.rect.center();
+            p.circle_filled(center, if play.hovered() { 17. } else { 16. }, accent(ui));
+            if playing {
+                for x in [-3.5, 3.5] {
+                    p.rect_filled(
+                        Rect::from_center_size(center + vec2(x, 0.), vec2(4., 13.)),
+                        1,
+                        ink(ui),
+                    );
+                }
+            } else {
+                p.add(Shape::convex_polygon(
+                    vec![
+                        center + vec2(-4., -7.),
+                        center + vec2(7., 0.),
+                        center + vec2(-4., 7.),
+                    ],
+                    ink(ui),
+                    Stroke::NONE,
+                ));
+            }
+            if play
+                .on_hover_text(if playing {
+                    "Pause (Space)"
+                } else {
+                    "Play (Space)"
+                })
+                .clicked()
+                || (!ui.ctx().wants_keyboard_input()
+                    && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Space)))
+            {
+                if playing {
+                    self.player = None;
+                } else {
+                    self.play(path, error);
+                }
+            }
+            let stamp = |t: f64| {
+                let ticks = (t * 10.).round() as u64;
+                format!("{}:{:02}.{}", ticks / 600, ticks / 10 % 60, ticks % 10)
+            };
+            ui.label(
+                RichText::new(stamp(self.position))
+                    .monospace()
+                    .color(accent(ui)),
+            );
+            ui.label(
+                RichText::new(format!("/ {}", stamp(length)))
+                    .monospace()
+                    .color(muted(ui)),
+            );
+            ui.style_mut().visuals.slider_trailing_fill = true;
+            ui.style_mut().visuals.selection.bg_fill = accent(ui);
+            ui.spacing_mut().slider_width =
+                (ui.available_width() - if self.media.audio { 136. } else { 0. }).max(40.);
+            let mut t = self.position;
+            let response = ui.add(
+                Slider::new(&mut t, 0.0..=length)
+                    .show_value(false)
+                    .smart_aim(false),
+            );
+            if response.changed() || response.dragged() || response.drag_stopped() {
+                self.scrub(ui, &response, t, path, error);
+            }
+            if self.media.audio {
+                let label = if self.muted {
+                    "Unmute preview"
+                } else {
+                    "Mute preview"
+                };
+                let speaker = hit(ui, vec2(32., 34.), label, self.muted);
+                let center = speaker.rect.center();
+                let p = ui.painter();
+                let color = if speaker.hovered() {
+                    accent(ui)
+                } else {
+                    ui.visuals().text_color()
+                };
+                let line = Stroke::new(1.7_f32, color);
+                let pt = |x, y| center + vec2(x, y);
+                p.add(Shape::closed_line(
+                    vec![
+                        pt(-10., -3.),
+                        pt(-6., -3.),
+                        pt(-1., -7.),
+                        pt(-1., 7.),
+                        pt(-6., 3.),
+                        pt(-10., 3.),
+                    ],
+                    line,
+                ));
+                if self.muted || self.volume == 0 {
+                    for y in [-3., 3.] {
+                        p.line_segment([pt(3., y), pt(9., -y)], line);
+                    }
+                } else {
+                    p.add(Shape::line(vec![pt(3., -3.), pt(4., 0.), pt(3., 3.)], line));
+                    if self.volume > 50 {
+                        p.add(Shape::line(
+                            vec![
+                                pt(6., -6.),
+                                pt(8., -3.),
+                                pt(8.5, 0.),
+                                pt(8., 3.),
+                                pt(6., 6.),
+                            ],
+                            line,
+                        ));
+                    }
+                }
+                if speaker.on_hover_text(label).clicked() {
+                    self.muted = !self.muted;
+                }
+                ui.spacing_mut().slider_width = 82.;
+                if ui
+                    .add(Slider::new(&mut self.volume, 0..=100).show_value(false))
+                    .on_hover_text(format!("Volume {}%", self.volume))
+                    .changed()
+                {
+                    self.muted = false;
+                }
+            }
+        });
+        if self.player.is_some() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(12));
+        }
         const WIDTH: f32 = 68.;
         let duration = self.media.seconds;
         ScrollArea::horizontal()
@@ -273,18 +488,23 @@ impl Canvas {
                         crop::frames(&path, start, THUMB, 32).await
                     }));
                 }
-                if (response.clicked() || response.dragged())
+                if (response.clicked() || response.dragged() || response.drag_stopped())
                     && let Some(p) = response.interact_pointer_pos()
                 {
-                    let sec = (((p.x - r.left()) / WIDTH) as u32).min(duration - 1);
-                    if sec != self.second {
-                        self.second = sec;
-                        let size = self.media.preview;
-                        let path = path.to_owned();
-                        self.seek = Some(spawn(ui.ctx(), async move {
-                            crop::frames(&path, sec, size, 1).await
-                        }));
-                    }
+                    self.scrub(
+                        ui,
+                        &response,
+                        ((p.x - r.left()) / WIDTH) as f64,
+                        path,
+                        error,
+                    );
+                }
+                let x = r.left() + self.position as f32 * WIDTH;
+                if self.player.is_some() && !visible.x_range().contains(x - r.left()) {
+                    ui.scroll_to_rect(
+                        Rect::from_center_size(pos2(x, r.center().y), vec2(2., 1.)),
+                        Some(Align::Center),
+                    );
                 }
                 for sec in from..to {
                     let cell = Rect::from_min_size(
@@ -297,7 +517,7 @@ impl Canvas {
                         ui.painter()
                             .rect_filled(cell, 2, ui.visuals().extreme_bg_color);
                     }
-                    let active = sec == self.second;
+                    let active = sec == (self.position as u32).min(duration - 1);
                     if active {
                         ui.painter().rect_stroke(
                             cell,
@@ -314,6 +534,8 @@ impl Canvas {
                         if active { accent(ui) } else { muted(ui) },
                     );
                 }
+                ui.painter()
+                    .vline(x, r.y_range(), Stroke::new(2_f32, accent(ui)));
             });
     }
 }
@@ -372,18 +594,26 @@ impl App {
             .unwrap_or_default()
             .to_string_lossy();
         ui.horizontal(|ui| {
+            ui.label(title("Cropper", 24.));
+            let filename_width = (ui.available_width() - 196.).max(40.);
+            ui.allocate_ui(vec2(filename_width, 32.), |ui| {
+                ui.set_min_width(filename_width);
+                ui.add(Label::new(RichText::new(name.as_ref()).color(muted(ui))).truncate())
+                    .on_hover_text(name.as_ref());
+            });
+            ui.spacing_mut().item_spacing.x = 8.;
             if ui.button("Change file").clicked() {
+                view.player = None;
                 self.bus.pick(Picker::Crop);
             }
             if ui.button("Reset").clicked() {
                 view.selection = UNIT;
             }
-            ui.add(Label::new(name.as_ref()).truncate());
         });
         view.draw(ui);
         let video = view.media.seconds > 0;
         if video {
-            view.timeline(ui, &editor.path);
+            view.timeline(ui, &editor.path, &mut editor.error);
         }
         let a = view.area();
         let mut queued = false;
@@ -413,7 +643,8 @@ impl App {
                         clip: None,
                     });
                     queued = true;
-                    ui.ctx().request_repaint();
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(12));
                 }
             });
         });
@@ -431,12 +662,18 @@ fn resize_and_move_crop() {
         media: Media {
             size: [400, 400],
             seconds: 0,
+            duration: 0.,
+            audio: false,
             preview: [1, 1],
         },
         texture: texture(&ctx, [1, 1], &[255; 4]),
         selection: UNIT,
         drag: None,
-        second: 0,
+        position: 0.,
+        player: None,
+        volume: 100,
+        muted: false,
+        resume: false,
         seek: None,
         strip: None,
         first: u32::MAX,
@@ -446,7 +683,7 @@ fn resize_and_move_crop() {
         let _ = ctx.run(
             RawInput {
                 events,
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(426., 714.))),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(426., 610.))),
                 ..Default::default()
             },
             |ctx| {
@@ -490,4 +727,76 @@ fn resize_and_move_crop() {
             h: 350
         }
     );
+}
+
+#[tokio::test]
+async fn playback_controls() {
+    use eframe::egui::Event as Input;
+    let ctx = Context::default();
+    let mut view = Canvas {
+        media: Media {
+            size: [320, 240],
+            seconds: 10,
+            duration: 9.8,
+            audio: false,
+            preview: [1, 1],
+        },
+        texture: texture(&ctx, [1, 1], &[255; 4]),
+        selection: UNIT,
+        drag: None,
+        position: 0.,
+        player: None,
+        volume: 100,
+        muted: false,
+        resume: false,
+        seek: None,
+        strip: None,
+        first: 0,
+        thumbs: vec![],
+    };
+    // Exercise the UI synchronously before any decoder task gets polled.
+    let mut frame = |events: Vec<Input>| {
+        let _ = ctx.run(
+            RawInput {
+                events,
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(700., 180.))),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                    view.timeline(ui, std::path::Path::new("test.mp4"), &mut String::new())
+                });
+            },
+        );
+        (view.player.is_some(), view.position)
+    };
+    let space = |pressed| {
+        vec![Input::Key {
+            key: Key::Space,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }]
+    };
+    let click = |pos, pressed| {
+        vec![
+            Input::PointerMoved(pos),
+            Input::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            },
+        ]
+    };
+    frame(vec![]);
+    assert!(frame(space(true)).0);
+    frame(space(false));
+    frame(click(pos2(80., 55.), true));
+    assert!(!frame(vec![Input::PointerMoved(pos2(238., 55.))]).0);
+    let (playing, position) = frame(click(pos2(238., 55.), false));
+    assert!(playing);
+    assert!((position - 3.5).abs() < 0.01);
+    assert!(!frame(space(true)).0);
 }
